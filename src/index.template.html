@@ -214,9 +214,10 @@ function node(x,y){const k=x+','+y;let i=nid.get(k);if(i===undefined){i=NX.lengt
 MAP.roads.forEach(r=>{const sp=SPEED[r[0]]/3.6,p=r[2];for(let i=1;i<p.length;i++){const a=node(p[i-1][0],p[i-1][1]),b=node(p[i][0],p[i][1]);if(a===b)continue;const c=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]),k=Math.max(1,Math.ceil(c/150)),cc=c/k;let pv=a;for(let s=1;s<=k;s++){const nx=s===k?b:node(Math.round(p[i-1][0]+(p[i][0]-p[i-1][0])*s/k),Math.round(p[i-1][1]+(p[i][1]-p[i-1][1])*s/k));if(nx===pv)continue;ADJ[pv].push([nx,cc,sp,r[0]]);ADJ[nx].push([pv,cc,sp,r[0]]);pv=nx}}});
 (function weld(){const g=new Map(),R=40;for(let i=0;i<NX.length;i++){const k=Math.floor(NX[i]/R)+','+Math.floor(NY[i]/R);(g.get(k)||g.set(k,[]).get(k)).push(i)}
  for(let i=0;i<NX.length;i++){const cx=Math.floor(NX[i]/R),cy=Math.floor(NY[i]/R);for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){const l=g.get((cx+dx)+','+(cy+dy));if(!l)continue;for(const j of l){if(j<=i)continue;const d=Math.hypot(NX[i]-NX[j],NY[i]-NY[j]);if(d<R){ADJ[i].push([j,d,5,'w']);ADJ[j].push([i,d,5,'w'])}}}}})();
-function nearestNode(x,y){let b=-1,bd=1e18;for(let i=0;i<NX.length;i++){const d=(NX[i]-x)**2+(NY[i]-y)**2;if(d<bd){bd=d;b=i}}return b}
+let BIGN=null;function nearestNode(x,y){let b=-1,bd=1e18;for(let i=0;i<NX.length;i++){if(BIGN&&!BIGN[i])continue;const d=(NX[i]-x)**2+(NY[i]-y)**2;if(d<bd){bd=d;b=i}}return b}
 const NMAIN=[];for(let i=0;i<NX.length;i++)NMAIN[i]=ADJ[i].some(e=>'abcd'.indexOf(e[3])>=0)?1:0;
 const COMP=new Int32Array(NX.length).fill(-1);(function(){let k=0;for(let s=0;s<NX.length;s++){if(COMP[s]>=0)continue;const st=[s];COMP[s]=k;while(st.length){const u=st.pop();for(const e of ADJ[u]){if(COMP[e[0]]<0){COMP[e[0]]=k;st.push(e[0])}}}k++}})();
+{const sz=new Map();for(let i=0;i<NX.length;i++)sz.set(COMP[i],(sz.get(COMP[i])||0)+1);BIGN=new Uint8Array(NX.length);for(let i=0;i<NX.length;i++)BIGN[i]=sz.get(COMP[i])>=200?1:0} // ignore tiny disconnected road fragments
 function nearestNodeC(x,y,ref){let b=-1,bd=1e18;for(let i=0;i<NX.length;i++){if(ref>=0&&COMP[i]!==COMP[ref])continue;const d=(NX[i]-x)**2+(NY[i]-y)**2;if(d<bd){bd=d;b=i}}return b}
 function nearestMain(x,y,ref){let b=-1,bd=1e18;for(let i=0;i<NX.length;i++){if(!NMAIN[i]||(ref>=0&&COMP[i]!==COMP[ref]))continue;const d=(NX[i]-x)**2+(NY[i]-y)**2;if(d<bd){bd=d;b=i}}return b}
 function route(a,b,rough,many=false){if(!(a>=0)||!(b>=0)||COMP[a]!==COMP[b])return null;
@@ -980,6 +981,7 @@ function roadEntry(u,node){
   const x=NX[node],y=NY[node],dist=Math.hypot(u.x-x,u.y-y);if(dist<1)return{path:[[u.x,u.y]],psp:[],secs:0};
   let roadSpeed=0;for(const[v,,speed]of ADJ[node]){const dx=NX[v]-x,dy=NY[v]-y,den=dx*dx+dy*dy,t=den?Math.max(0,Math.min(1,((u.x-x)*dx+(u.y-y)*dy)/den)):0;if(Math.hypot(u.x-x-t*dx,u.y-y-t*dy)<=NV.c/2)roadSpeed=Math.max(roadSpeed,speed)}
   if(roadSpeed&&fireSegmentClear(u.x,u.y,x,y))return{path:[[u.x,u.y],[x,y]],psp:[roadSpeed],secs:dist/roadSpeed};
+  if(dist<=150&&fireSegmentClear(u.x,u.y,x,y))return{path:[[u.x,u.y],[x,y]],psp:[8],secs:dist/8}; // short clear hop onto the road (stations outside the off-road grid)
   const entry=navRoute(u.x,u.y,x,y,null,NV.c),end=entry&&entry.path.at(-1);return end&&Math.hypot(end[0]-x,end[1]-y)<1?entry:null;
 }
 function offRoute(u,goal){const d=Math.hypot(goal[0]-u.x,goal[1]-u.y);
@@ -988,7 +990,8 @@ function offRoute(u,goal){const d=Math.hypot(goal[0]-u.x,goal[1]-u.y);
   // roads first to the road point nearest the goal, then a short off-road leg to the work position
   const from=nearestNode(u.x,u.y),dn=fireApproachNode(goal[0],goal[1],from),r1=route(from,dn,false);if(!r1)return nav(u.x,u.y);const entry=roadEntry(u,from);if(!entry)return nav(u.x,u.y);
   const e=r1.path[r1.path.length-1],de=Math.hypot(goal[0]-e[0],goal[1]-e[1]),join=Math.min(100,reach),r2=de>join&&de<=2500?nav(e[0],e[1]):null;
-  if(de>join&&!r2)return nav(u.x,u.y);
+  if(de>join&&!r2){const sp=[...entry.path,...r1.path.slice(1)];if(u.target&&['head','flank','lobe'].includes(u.target.type)&&sp.length>1&&firePathClear(sp))return{path:sp,psp:[...entry.psp,...r1.path.slice(1).map(()=>NaN)],secs:entry.secs+r1.secs,staging:true}; // drive to the closest road point and re-plan as the front approaches
+    return nav(u.x,u.y)}
   const path=[...entry.path,...r1.path.slice(1)],psp=[...entry.psp,...r1.path.slice(1).map(()=>NaN)];if(r2){for(let k=1;k<r2.path.length;k++){path.push(r2.path[k]);psp.push(r2.psp[k-1])}}
   const end=path.at(-1),working=u.target&&['head','flank','lobe'].includes(u.target.type);return(!working||Math.hypot(end[0]-goal[0],end[1]-goal[1])<=reach)&&firePathClear(path)?{path,psp,secs:entry.secs+r1.secs+(r2?r2.secs:0)}:nav(u.x,u.y)}
 function headGoal(u){const k=u.id%5,U=uncontrolled(),b=U.best;
